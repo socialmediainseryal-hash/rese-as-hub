@@ -3,6 +3,8 @@
 import { useState, useTransition } from "react";
 import { FormField as Field, formInputStyle as inputStyle } from "@/components/ui/FormField";
 import { GhostBtn } from "@/components/ui/GhostBtn";
+import { CapWarning, blurOnWheel } from "@/components/ui/CapWarning";
+import { DEFAULT_COMMISSION_CAP } from "@/lib/commission";
 import { SALES_LANGUAGES, type SalesDepartment } from "@/lib/supabase/types";
 import { DEPARTMENT_OPTIONS } from "@/lib/constants";
 import { shortNameForSlug, slugify } from "@/lib/utils";
@@ -27,6 +29,9 @@ export function InviteDirectorButton({
   // Slug público (decisión 2026-06-11: nombre + primer apellido). Se
   // auto-rellena con la heurística mientras el admin no lo toque a mano
   // (nombres de pila compuestos como "María Jesús" necesitan corrección).
+  // Objetivo y tope controlados para avisar si el tope es raro sin bloquear.
+  const [goalInput, setGoalInput] = useState("5");
+  const [capInput, setCapInput] = useState(String(DEFAULT_COMMISSION_CAP));
   const [slug, setSlug] = useState("");
   const [slugTouched, setSlugTouched] = useState(false);
   const [isPending, startTransition] = useTransition();
@@ -39,6 +44,8 @@ export function InviteDirectorButton({
     setDepartment("");
     setSlug("");
     setSlugTouched(false);
+    setGoalInput("5");
+    setCapInput(String(DEFAULT_COMMISSION_CAP));
   }
 
   function handleSubmit(formData: FormData) {
@@ -329,7 +336,9 @@ export function InviteDirectorButton({
                       type="number"
                       min={0}
                       max={1000}
-                      defaultValue={5}
+                      value={goalInput}
+                      onChange={(e) => setGoalInput(e.target.value)}
+                      onWheel={blurOnWheel}
                       required
                       style={inputStyle}
                     />
@@ -341,6 +350,7 @@ export function InviteDirectorButton({
                       min={0}
                       max={9999}
                       step="0.01"
+                      onWheel={blurOnWheel}
                       placeholder="p.ej. 2,50"
                       style={inputStyle}
                     />
@@ -352,10 +362,13 @@ export function InviteDirectorButton({
                       min={0}
                       max={9999}
                       step="1"
-                      defaultValue={5}
+                      value={capInput}
+                      onChange={(e) => setCapInput(e.target.value)}
+                      onWheel={blurOnWheel}
                       placeholder="Sin tope"
                       style={inputStyle}
                     />
+                    <CapWarning cap={capInput} goal={goalInput} />
                   </Field>
                   {error && (
                     <div

@@ -6,6 +6,9 @@ type AuditInput = {
   entityId: string;
   action: string;
   payload?: Record<string, unknown>;
+  /** Quién hizo la acción (columna audit_log.actor_id, mig 008). Opcional:
+   *  los crons y webhooks no tienen actor. */
+  actorId?: string | null;
 };
 
 /**
@@ -26,6 +29,7 @@ export async function recordAudit(input: AuditInput): Promise<void> {
       entity_id: input.entityId,
       action: input.action,
       payload: input.payload ?? {},
+      ...(input.actorId ? { actor_id: input.actorId } : {}),
     } as never);
     if (error) {
       console.error("[audit] insert failed:", error, input);

@@ -20,7 +20,13 @@ import {
   type DateRange,
 } from "@/lib/date-range";
 import { formatEuro } from "@/lib/utils";
-import { commissionEuro, isCapped, payableCount, pendingCommissionEuro } from "@/lib/commission";
+import {
+  cappedPaymentText,
+  commissionEuro,
+  isCapped,
+  payableCount,
+  pendingCommissionEuro,
+} from "@/lib/commission";
 import { formatReviewDate, matchStateLabel, matchStateTone } from "@/lib/format";
 
 // `new Date()` + rango activo basado en "ahora" → forzamos dinámico.
@@ -222,7 +228,7 @@ export default async function MisResenasPage({
                 ? `≈ ${formatEuro(earnedEuro)} en comisión${
                     cap !== null
                       ? overCap
-                        ? ` · se pagan ${cap} de ${counted} (tope)`
+                        ? ` · ${cappedPaymentText(counted, cap)}`
                         : ` · ${paid} de ${cap} bonificadas`
                       : ""
                   }`

@@ -31,6 +31,7 @@ import { ResendAccessButton } from "@/components/ui/ResendAccessButton";
 import { resendSalesAccess, uploadSalesAvatar, removeSalesAvatar } from "../actions";
 import { SalesEditCard } from "./SalesEditCard";
 import { ProducerSummary } from "@/components/panel/ProducerSummary";
+import { DEFAULT_COMMISSION_CAP } from "@/lib/commission";
 
 // El render usa `new Date()` para el periodo de comisión y la proyección de días.
 export const dynamic = "force-dynamic";
@@ -956,6 +957,7 @@ function SalesReadOnlyCard({
         <Term
           label="Reseñas bonificables"
           value={sales.commission_cap === null ? "Sin tope" : `máx. ${sales.commission_cap} / periodo`}
+          highlight={sales.commission_cap !== null && sales.commission_cap !== DEFAULT_COMMISSION_CAP}
         />
         <Term label="Estado" value={statusLabel(sales.status)} />
         {sales.status === "paused" && sales.paused_reason && (
@@ -968,7 +970,18 @@ function SalesReadOnlyCard({
   );
 }
 
-function Term({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+function Term({
+  label,
+  value,
+  mono,
+  highlight,
+}: {
+  label: string;
+  value: string;
+  mono?: boolean;
+  /** Resalta el valor (p.ej. un tope de comisión distinto del estándar). */
+  highlight?: boolean;
+}) {
   return (
     <>
       <dt
@@ -985,7 +998,8 @@ function Term({ label, value, mono }: { label: string; value: string; mono?: boo
       <dd
         style={{
           margin: 0,
-          color: "var(--ink)",
+          color: highlight ? "var(--warn)" : "var(--ink)",
+          fontWeight: highlight ? 600 : undefined,
           fontFamily: mono ? "var(--font-mono)" : "inherit",
           fontSize: mono ? 12.5 : 13.5,
         }}

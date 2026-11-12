@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { FormField as Field, formInputStyle as inputStyle } from "@/components/ui/FormField";
 import { GhostBtn } from "@/components/ui/GhostBtn";
+import { CapWarning, blurOnWheel } from "@/components/ui/CapWarning";
+import { DEFAULT_COMMISSION_CAP } from "@/lib/commission";
 import { SALES_LANGUAGES, type SalesDepartment } from "@/lib/supabase/types";
 import { DEPARTMENT_OPTIONS } from "@/lib/constants";
 import { shortNameForSlug, slugify } from "@/lib/utils";
@@ -28,6 +30,10 @@ export function InviteSalesButton({
   lockScope?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  // Objetivo y tope controlados para poder avisar si el tope es raro
+  // (0 o menor que el objetivo) sin bloquear el alta.
+  const [goalInput, setGoalInput] = useState("5");
+  const [capInput, setCapInput] = useState(String(DEFAULT_COMMISSION_CAP));
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<{ link: string; email: string } | null>(null);
   const [copied, setCopied] = useState(false);
@@ -66,6 +72,8 @@ export function InviteSalesButton({
     setCrossLocation(false);
     setSlug("");
     setSlugTouched(false);
+    setGoalInput("5");
+    setCapInput(String(DEFAULT_COMMISSION_CAP));
   }
 
   // Directores filtrados por la ficha seleccionada. Cuando la ficha cambia,
@@ -432,7 +440,9 @@ export function InviteSalesButton({
                       type="number"
                       min={0}
                       max={1000}
-                      defaultValue={5}
+                      value={goalInput}
+                      onChange={(e) => setGoalInput(e.target.value)}
+                      onWheel={blurOnWheel}
                       required
                       style={inputStyle}
                     />
@@ -444,6 +454,7 @@ export function InviteSalesButton({
                       min={0}
                       max={9999}
                       step="0.01"
+                      onWheel={blurOnWheel}
                       placeholder="p.ej. 2,50"
                       style={inputStyle}
                     />
@@ -455,10 +466,13 @@ export function InviteSalesButton({
                       min={0}
                       max={9999}
                       step="1"
-                      defaultValue={5}
+                      value={capInput}
+                      onChange={(e) => setCapInput(e.target.value)}
+                      onWheel={blurOnWheel}
                       placeholder="Sin tope"
                       style={inputStyle}
                     />
+                    <CapWarning cap={capInput} goal={goalInput} />
                   </Field>
                   <Field label="Notas (opcional)" hint="Aparecerán inline en el parte (p.ej. 'Baja médica hasta el 16 de marzo')">
                     <textarea

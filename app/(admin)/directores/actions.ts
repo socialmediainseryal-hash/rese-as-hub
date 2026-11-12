@@ -24,7 +24,7 @@ import {
  * policy de UPDATE/DELETE sobre role='office_director').
  */
 async function assertCanManageDirectors(): Promise<
-  { ok: true } | { ok: false; error: string }
+  { ok: true; actor: { id: string; role: string } } | { ok: false; error: string }
 > {
   const supabase = await createClient();
   const {
@@ -39,7 +39,7 @@ async function assertCanManageDirectors(): Promise<
   if (data?.role !== "admin" && data?.role !== "reviews_manager") {
     return { ok: false, error: "No autorizado." };
   }
-  return { ok: true };
+  return { ok: true, actor: { id: user.id, role: data.role } };
 }
 
 // El director es también productor (vende, tiene reseñas, aparece en
@@ -113,6 +113,18 @@ export async function inviteOfficeDirector(input: InviteDirectorInput): Promise<
     },
     nextPath: "/dashboard",
     revalidate: ["/directores"],
+    audit: {
+      action: "invite_director",
+      actor: guard.actor,
+      payload: {
+        commission_rate: parsed.data.commissionRate,
+        commission_cap: parsed.data.commissionCap,
+        monthly_goal: parsed.data.monthlyGoal,
+        location_id: parsed.data.locationId,
+        // Un director no tiene director_id (es el responsable de la oficina).
+        director_id: null,
+      },
+    },
   });
 }
 

@@ -2,6 +2,7 @@ import "server-only";
 import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { createServiceClient } from "@/lib/supabase/service";
+import { recordAudit } from "@/lib/audit";
 
 type CreateInvitedProfileArgs = {
   fullName: string;
@@ -15,6 +16,17 @@ type CreateInvitedProfileArgs = {
   nextPath: string;
   /** Path(s) a revalidar tras crear el profile, para refrescar listados. */
   revalidate: string[];
+  /**
+   * Traza de la alta en audit_log, con el id del perfil recién creado como
+   * entidad. Se registra solo si el insert del perfil ha ido bien. Antes de
+   * esto invitar no dejaba rastro (un tope de comisión mal puesto en el alta
+   * no se pudo atribuir a nadie).
+   */
+  audit?: {
+    action: string;
+    actor: { id: string; role: string };
+    payload: Record<string, unknown>;
+  };
 };
 
 /**
@@ -94,6 +106,22 @@ export async function createInvitedProfile(
     await admin.auth.admin.deleteUser(newUserId);
     console.error("[invite] profile insert failed:", profileError);
     return { ok: false, error: profileError.message };
+  }
+
+  if (args.audit) {
+    await recordAudit({
+      entityType: "profile",
+      entityId: newUserId,
+      action: args.audit.action,
+      actorId: args.audit.actor.id,
+      payload: {
+        ...args.audit.payload,
+        actor_id: args.audit.actor.id,
+        actor_role: args.audit.actor.role,
+        invited_role: args.role,
+        email: args.email,
+      },
+    });
   }
 
   for (const path of args.revalidate) {

@@ -5,7 +5,13 @@ import { Ring } from "@/components/charts/Ring";
 import { MonthBars } from "@/components/charts/MonthBars";
 import { Badge } from "@/components/ui/Badge";
 import { formatEuro } from "@/lib/utils";
-import { commissionEuro, isCapped, payableCount, pendingCommissionEuro } from "@/lib/commission";
+import {
+  cappedPaymentText,
+  commissionEuro,
+  isCapped,
+  payableCount,
+  pendingCommissionEuro,
+} from "@/lib/commission";
 import type { PanelBadge } from "@/lib/panel-badges";
 
 /**
@@ -158,10 +164,9 @@ export function ProducerSummary(props: ProducerSummaryProps) {
             {commissionCap !== null && (
               <div style={{ marginTop: 8, fontSize: 13, color: "var(--ink-3)" }}>
                 {overCap ? (
-                  <>
-                    Se pagan <strong style={{ color: "var(--ink)" }}>{commissionCap}</strong> de {counted}
-                    <span style={{ color: "var(--ink-4)" }}> · tope del periodo</span>
-                  </>
+                  <strong style={{ color: "var(--ink)", fontWeight: 500 }}>
+                    {cappedPaymentText(counted, commissionCap)}
+                  </strong>
                 ) : (
                   <>
                     <strong style={{ color: "var(--ink)" }}>{paid}</strong> de {commissionCap} bonificadas

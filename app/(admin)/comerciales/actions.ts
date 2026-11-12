@@ -275,6 +275,18 @@ export async function inviteSales(input: InviteSalesInput): Promise<
     },
     nextPath: "/panel",
     revalidate: ["/comerciales"],
+    audit: {
+      action: "invite_sales",
+      actor: { id: auth.actor.userId, role: auth.actor.role },
+      payload: {
+        commission_rate: parsed.data.commissionRate,
+        commission_cap: parsed.data.commissionCap,
+        monthly_goal: parsed.data.monthlyGoal,
+        location_id: isCross ? null : parsed.data.locationId,
+        director_id: isCross ? null : parsed.data.directorId,
+        cross_location: isCross,
+      },
+    },
   });
 }
 

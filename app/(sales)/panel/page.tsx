@@ -26,7 +26,13 @@ import {
 } from "@/lib/date-range";
 import { MONTHS } from "@/lib/demo-data";
 import { formatEuro } from "@/lib/utils";
-import { commissionEuro, isCapped, payableCount, pendingCommissionEuro } from "@/lib/commission";
+import {
+  cappedPaymentText,
+  commissionEuro,
+  isCapped,
+  payableCount,
+  pendingCommissionEuro,
+} from "@/lib/commission";
 import { getLeaderboard } from "@/lib/leaderboard";
 import { computePanelBadges } from "@/lib/panel-badges";
 import type { SavedTemplates } from "@/lib/messaging";
@@ -585,10 +591,9 @@ export default async function PanelPage({
               {cap !== null && (
                 <div style={{ marginTop: 8, fontSize: 13, color: "var(--ink-3)" }}>
                   {overCap ? (
-                    <>
-                      Se pagan <strong style={{ color: "var(--ink)" }}>{cap}</strong> de {data.counted}
-                      <span style={{ color: "var(--ink-4)" }}> · tope del periodo</span>
-                    </>
+                    <strong style={{ color: "var(--ink)", fontWeight: 500 }}>
+                      {cappedPaymentText(data.counted, cap)}
+                    </strong>
                   ) : (
                     <>
                       <strong style={{ color: "var(--ink)" }}>{paid}</strong> de {cap} bonificadas

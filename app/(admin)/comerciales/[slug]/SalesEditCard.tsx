@@ -3,6 +3,8 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { GhostBtn } from "@/components/ui/GhostBtn";
+import { CapWarning, blurOnWheel } from "@/components/ui/CapWarning";
+import { DEFAULT_COMMISSION_CAP } from "@/lib/commission";
 import { Pill } from "@/components/ui/Pill";
 import { formatEuro } from "@/lib/utils";
 import { formatReviewDate } from "@/lib/format";
@@ -403,6 +405,7 @@ export function SalesEditCard({
                 max={1000}
                 value={monthlyGoal}
                 onChange={(e) => setMonthlyGoal(Number(e.target.value))}
+                onWheel={blurOnWheel}
                 style={{ ...inputStyle, width: 100 }}
               />
             ) : (
@@ -423,6 +426,7 @@ export function SalesEditCard({
                 step="0.01"
                 value={commissionRate}
                 onChange={(e) => setCommissionRate(e.target.value)}
+                onWheel={blurOnWheel}
                 placeholder="Sin tarifa"
                 style={{ ...inputStyle, width: 120 }}
               />
@@ -446,21 +450,30 @@ export function SalesEditCard({
           <dt style={dtStyle}>Reseñas bonificables</dt>
           <dd style={{ margin: 0 }}>
             {editing ? (
-              <input
-                type="number"
-                min={0}
-                max={9999}
-                step="1"
-                value={commissionCap}
-                onChange={(e) => setCommissionCap(e.target.value)}
-                placeholder="Sin tope"
-                style={{ ...inputStyle, width: 120 }}
-              />
+              <>
+                <input
+                  type="number"
+                  min={0}
+                  max={9999}
+                  step="1"
+                  value={commissionCap}
+                  onChange={(e) => setCommissionCap(e.target.value)}
+                  onWheel={blurOnWheel}
+                  placeholder="Sin tope"
+                  style={{ ...inputStyle, width: 120 }}
+                />
+                <CapWarning cap={commissionCap} goal={monthlyGoal} />
+              </>
             ) : (
               <span
                 style={{
                   fontSize: 13.5,
                   color: initial.commissionCap === null ? "var(--ink-4)" : "var(--ink)",
+                  // Resalta un tope distinto del estándar (5): así un 2 no pasa desapercibido.
+                  ...(initial.commissionCap !== null &&
+                  initial.commissionCap !== DEFAULT_COMMISSION_CAP
+                    ? { color: "var(--warn)", fontWeight: 600 }
+                    : {}),
                 }}
               >
                 {initial.commissionCap === null
