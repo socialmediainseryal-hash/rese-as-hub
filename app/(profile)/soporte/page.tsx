@@ -5,13 +5,27 @@ import { Topbar } from "@/components/layout/Topbar";
 import { GhostBtn } from "@/components/ui/GhostBtn";
 import { ConversationRow } from "@/components/soporte/ConversationRow";
 import { SupportHoursNotice } from "@/components/soporte/SupportHoursNotice";
+import { NotesFilterBar } from "@/components/soporte/NotesFilterBar";
+import {
+  madridDayStartIso,
+  madridNextDayStartIso,
+  notesFilterActive,
+  parseNotesFilter,
+} from "@/lib/support-notes";
 import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import type { Role, SupportCategory, SupportStatus } from "@/lib/supabase/types";
 
 export const dynamic = "force-dynamic";
 
-export default async function SoportePage() {
+type SoporteSearchParams = { notas?: string; autor?: string; desde?: string; hasta?: string };
+
+export default async function SoportePage({
+  searchParams,
+}: {
+  searchParams: Promise<SoporteSearchParams>;
+}) {
+  const sp = await searchParams;
   if (!isSupabaseConfigured()) {
     return <div style={{ padding: 32 }}>Supabase no configurado.</div>;
   }
@@ -42,15 +56,78 @@ export default async function SoportePage() {
     closed_at: string | null;
   };
 
+  // Notas internas (mig 033). Solo admin y gestor: para el resto ni se
+  // consulta la tabla ni se aplican los filtros de la URL.
+  const filter = isResponder
+    ? parseNotesFilter(sp)
+    : { withNotes: false, authorId: null, from: null, to: null };
+  const filterActive = notesFilterActive(filter);
+
+  let restrictIds: string[] | null = null;
+  if (isResponder && filterActive) {
+    let q = supabase
+      .from("support_internal_notes")
+      .select("conversation_id")
+      .limit(2000);
+    if (filter.authorId) q = q.eq("author_id", filter.authorId);
+    if (filter.from) q = q.gte("created_at", madridDayStartIso(filter.from));
+    // "Hasta" incluye el día completo: tope exclusivo al día siguiente.
+    if (filter.to) q = q.lt("created_at", madridNextDayStartIso(filter.to));
+    const { data: hits } = await q.returns<{ conversation_id: string }[]>();
+    restrictIds = [...new Set((hits ?? []).map((h) => h.conversation_id))];
+  }
+
   // Fetch conversations — RLS scopes by role automatically
-  const { data: conversations } = await supabase
-    .from("support_conversations")
-    .select(
-      "id, subject, category, status, opener_id, last_message_at, created_at, closed_at",
-    )
-    .order("last_message_at", { ascending: false })
-    .limit(200)
-    .returns<ConvRow[]>();
+  let conversations: ConvRow[] | null = [];
+  if (restrictIds === null || restrictIds.length > 0) {
+    let convQuery = supabase
+      .from("support_conversations")
+      .select(
+        "id, subject, category, status, opener_id, last_message_at, created_at, closed_at",
+      )
+      .order("last_message_at", { ascending: false })
+      .limit(200);
+    if (restrictIds !== null) convQuery = convQuery.in("id", restrictIds);
+    const { data } = await convQuery.returns<ConvRow[]>();
+    conversations = data;
+  }
+
+  // Nº de notas por consulta y autores disponibles para el filtro.
+  const noteCountMap = new Map<string, number>();
+  let noteAuthors: { id: string; name: string }[] = [];
+  if (isResponder) {
+    const shownIds = (conversations ?? []).map((c) => c.id);
+    if (shownIds.length > 0) {
+      const { data: counts } = await supabase
+        .from("support_internal_notes")
+        .select("conversation_id")
+        .in("conversation_id", shownIds)
+        .limit(5000)
+        .returns<{ conversation_id: string }[]>();
+      for (const n of counts ?? []) {
+        noteCountMap.set(n.conversation_id, (noteCountMap.get(n.conversation_id) ?? 0) + 1);
+      }
+    }
+    const { data: authorRows } = await supabase
+      .from("support_internal_notes")
+      .select("author_id")
+      .limit(5000)
+      .returns<{ author_id: string | null }[]>();
+    // Autores eliminados (null) no se pueden filtrar: fuera del desplegable.
+    const authorIds = [
+      ...new Set((authorRows ?? []).flatMap((r) => (r.author_id ? [r.author_id] : []))),
+    ];
+    if (authorIds.length > 0) {
+      const { data: profs } = await supabase
+        .from("profiles")
+        .select("id, full_name")
+        .in("id", authorIds)
+        .returns<{ id: string; full_name: string }[]>();
+      noteAuthors = (profs ?? [])
+        .map((p) => ({ id: p.id, name: p.full_name }))
+        .sort((a, b) => a.name.localeCompare(b.name, "es"));
+    }
+  }
 
   // Fetch opener profiles for display
   const openerIds = [...new Set((conversations ?? []).map((c) => c.opener_id))];
@@ -111,6 +188,7 @@ export default async function SoportePage() {
       lastMessagePreview: lastMessageMap.get(c.id) ?? null,
       lastMessageAt: c.last_message_at,
       isUnread,
+      internalNoteCount: isResponder ? (noteCountMap.get(c.id) ?? 0) : undefined,
     };
   });
 
@@ -139,7 +217,12 @@ export default async function SoportePage() {
         <div style={{ marginBottom: 16 }}>
           <SupportHoursNotice />
         </div>
-        {rows.length === 0 ? (
+        {isResponder && <NotesFilterBar filter={filter} authors={noteAuthors} />}
+        {rows.length === 0 && filterActive ? (
+          <div style={{ textAlign: "center", padding: "36px 24px", color: "var(--ink-3)", fontSize: 14 }}>
+            Ninguna consulta cumple los filtros de notas.
+          </div>
+        ) : rows.length === 0 ? (
           <div
             style={{
               textAlign: "center",

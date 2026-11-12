@@ -391,6 +391,31 @@ export type Database = {
         Update: Partial<Database["public"]["Tables"]["support_read_receipts"]["Insert"]>;
         Relationships: [];
       };
+      support_internal_notes: {
+        Row: {
+          id: string;
+          conversation_id: string;
+          /** null = autor eliminado (on delete set null). */
+          author_id: string | null;
+          parent_id: string | null;
+          body: string;
+          deleted_at: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          conversation_id: string;
+          author_id?: string | null;
+          parent_id?: string | null;
+          body: string;
+          deleted_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["support_internal_notes"]["Insert"]>;
+        Relationships: [];
+      };
     };
     Views: Record<string, never>;
     Functions: {

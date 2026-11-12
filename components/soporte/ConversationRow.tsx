@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { StickyNote } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { CategoryPill } from "./CategoryPill";
 import type { SupportCategory, SupportStatus } from "@/lib/supabase/types";
@@ -13,6 +14,8 @@ type ConversationRowProps = {
   lastMessagePreview: string | null;
   lastMessageAt: string;
   isUnread: boolean;
+  /** Nº de notas internas. Solo se pasa a admin y gestor (undefined = no se pinta). */
+  internalNoteCount?: number;
 };
 
 function relativeTime(dateStr: string): string {
@@ -85,6 +88,27 @@ export function ConversationRow(props: ConversationRowProps) {
             {props.openerName}
           </span>
           <CategoryPill category={props.category} />
+          {props.internalNoteCount !== undefined && props.internalNoteCount > 0 && (
+            <span
+              title="Notas internas (solo admins y gestores)"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 4,
+                padding: "1px 7px",
+                borderRadius: 5,
+                fontSize: 10.5,
+                fontWeight: 700,
+                background: "var(--note-bg)",
+                color: "var(--note-ink)",
+                border: "1px solid var(--note-border)",
+              }}
+            >
+              <StickyNote size={10} aria-hidden />
+              {props.internalNoteCount}{" "}
+              {props.internalNoteCount === 1 ? "nota" : "notas"}
+            </span>
+          )}
           {isClosed && (
             <span
               style={{

@@ -6,6 +6,8 @@ import { MessageComposer } from "@/components/soporte/MessageComposer";
 import { ConversationActions } from "@/components/soporte/ConversationActions";
 import { CategoryPill } from "@/components/soporte/CategoryPill";
 import { AutoRefresh } from "@/components/soporte/AutoRefresh";
+import { InternalNotesPanel, type NoteView } from "@/components/soporte/InternalNotesPanel";
+import type { NoteRow } from "@/lib/support-notes";
 import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { markConversationRead } from "@/app/(profile)/soporte/actions";
@@ -80,8 +82,28 @@ export default async function ConversationDetailPage({ params }: PageProps) {
     .limit(500)
     .returns<MsgRow[]>();
 
+  // Notas internas (mig 033): solo se piden para admin y gestor. La RLS ya
+  // devolvería vacío al resto; no preguntar es la primera barrera.
+  let internalNotes: NoteRow[] = [];
+  if (isResponder) {
+    const { data: notesData } = await supabase
+      .from("support_internal_notes")
+      .select("id, conversation_id, author_id, parent_id, body, deleted_at, created_at, updated_at")
+      .eq("conversation_id", id)
+      .order("created_at", { ascending: true })
+      .limit(500)
+      .returns<NoteRow[]>();
+    internalNotes = notesData ?? [];
+  }
+
   // Fetch author profiles
-  const authorIds = [...new Set((messages ?? []).map((m) => m.author_id))];
+  const authorIds = [
+    ...new Set([
+      ...(messages ?? []).map((m) => m.author_id),
+      // author_id null = autor eliminado: no hay perfil que pedir.
+      ...internalNotes.flatMap((n) => (n.author_id ? [n.author_id] : [])),
+    ]),
+  ];
   if (!authorIds.includes(conversation.opener_id)) authorIds.push(conversation.opener_id);
   let authorMap = new Map<string, { full_name: string; avatar_url: string | null; role: Role }>();
   if (authorIds.length > 0) {
@@ -149,6 +171,17 @@ export default async function ConversationDetailPage({ params }: PageProps) {
     }
   }
 
+  const noteViews: NoteView[] = internalNotes.map((n) => {
+    // Autor eliminado (author_id null): "Usuario eliminado", sin foto ni rol.
+    const a = n.author_id ? authorMap.get(n.author_id) : undefined;
+    return {
+      ...n,
+      authorName: a?.full_name ?? "Usuario eliminado",
+      authorAvatarUrl: a?.avatar_url ?? null,
+      authorRole: a?.role ?? null,
+    };
+  });
+
   const openerProfile = authorMap.get(conversation.opener_id);
   const canClose = isResponder || conversation.opener_id === user.id;
   const isClosed = conversation.status === "closed";
@@ -175,7 +208,14 @@ export default async function ConversationDetailPage({ params }: PageProps) {
           />
         }
       />
-      <div style={{ padding: "24px 32px", maxWidth: 800 }} className="m-page-pad">
+      <div
+        style={{ padding: "24px 32px", maxWidth: isResponder ? 1240 : 800 }}
+        className="m-page-pad"
+      >
+       {/* Admin/gestor: chat a la izquierda y notas internas a la derecha
+           (en móvil, debajo y plegadas). El comercial ve solo el chat. */}
+       <div className={isResponder ? "support-split-with-notes" : undefined}>
+       <div style={{ minWidth: 0 }}>
         {/* Context card */}
         <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 16, flexWrap: "wrap" }}>
           <CategoryPill category={conversation.category} />
@@ -303,6 +343,17 @@ export default async function ConversationDetailPage({ params }: PageProps) {
             {canClose && "Puedes reabrirla con el botón de arriba."}
           </div>
         )}
+       </div>
+       {isResponder && (
+         <aside className="sn-aside">
+           <InternalNotesPanel
+             conversationId={id}
+             currentUserId={user.id}
+             notes={noteViews}
+           />
+         </aside>
+       )}
+       </div>
       </div>
     </>
   );
