@@ -37,7 +37,13 @@ import { getLeaderboard } from "@/lib/leaderboard";
 import { computePanelBadges } from "@/lib/panel-badges";
 import type { SavedTemplates } from "@/lib/messaging";
 import { CopyLinkButton } from "./CopyLinkButton";
-import { NewClientButton, type FichaOption } from "../clientes/NewClientButton";
+import { NewClientButton } from "../clientes/NewClientButton";
+import {
+  loadConnectedFichas,
+  pickDefaultFichaId,
+  type FichaOption,
+} from "@/lib/clients/ficha-options";
+import { countPayable, loadPayability, samePersonNote } from "@/lib/commission-payable";
 import { getCurrentUserBrand } from "@/lib/supabase/current-brand";
 import { getBrandBreadcrumb } from "@/lib/branding";
 import { getMotivationSuffix } from "@/lib/panel-motivation";
@@ -55,6 +61,9 @@ type PanelData = {
   goal: number;
   /** Reseñas ABONABLES del periodo: counted, no-duplicadas, no-eliminadas. */
   counted: number;
+  /** De las `counted`, las pagables: una por persona de Google (mismo autor =
+   *  solo la primera por fecha). Producción y ranking siguen usando `counted`. */
+  payableCounted: number;
   /** Reseñas POTENCIALES: pending (se abonan al verificarse). */
   pending: number;
   /** Abonables del periodo anterior (de comisión o mes natural). null si la
@@ -74,6 +83,10 @@ type PanelData = {
   crossLocation: boolean;
   /** Fichas seleccionables (solo cuando crossLocation). */
   fichaOptions: FichaOption[];
+  /** Ficha preseleccionada en el alta (multi-oficina). */
+  defaultLocationId: string | null;
+  /** Ficha propia del productor (para el aviso "ya opinó en esta ficha"). */
+  locationId: string | null;
 };
 
 /** Datos del bloque "Histórico, ranking e insignias" (sección inferior). */
@@ -103,6 +116,7 @@ const DEMO_DATA: Omit<PanelData, "insights"> = {
   slug: "mateo-salgado",
   goal: 80,
   counted: 68,
+  payableCounted: 68,
   pending: 6,
   prevCounted: 61,
   links: 96,
@@ -112,6 +126,8 @@ const DEMO_DATA: Omit<PanelData, "insights"> = {
   messageTemplates: null,
   crossLocation: false,
   fichaOptions: [],
+  defaultLocationId: null,
+  locationId: null,
 };
 
 /** Etiquetas de los últimos 6 meses terminando en el mes en curso. */
@@ -178,7 +194,7 @@ async function loadPanelData(range: DateRange, now: Date): Promise<PanelData> {
 
   const profileRes = await supabase
     .from("profiles")
-    .select("id, full_name, slug, monthly_goal, commission_rate, commission_cap, director_id, cross_location, message_templates")
+    .select("id, full_name, slug, monthly_goal, commission_rate, commission_cap, director_id, cross_location, location_id, message_templates")
     .eq("id", user.id)
     .maybeSingle<{
       id: string;
@@ -189,6 +205,7 @@ async function loadPanelData(range: DateRange, now: Date): Promise<PanelData> {
       commission_cap: number | null;
       director_id: string | null;
       cross_location: boolean;
+      location_id: string | null;
       message_templates: SavedTemplates;
     }>();
 
@@ -198,13 +215,7 @@ async function loadPanelData(range: DateRange, now: Date): Promise<PanelData> {
   // cliente (para el selector del NewClientButton del panel).
   let fichaOptions: FichaOption[] = [];
   if (profileRes.data.cross_location) {
-    const { data: fichas } = await supabase
-      .from("locations")
-      .select("id, name, brand")
-      .eq("escrituracion_target", true)
-      .order("name")
-      .returns<FichaOption[]>();
-    fichaOptions = fichas ?? [];
+    fichaOptions = await loadConnectedFichas(supabase);
   }
 
   // Comparativa "vs. periodo anterior": si el rango es el periodo de comisión
@@ -220,17 +231,19 @@ async function loadPanelData(range: DateRange, now: Date): Promise<PanelData> {
   // potenciales (pending). Solo no-duplicadas y no-eliminadas.
   // `loadPanelInsights` va en el mismo Promise.all para no serializar sus
   // queries tras las del hero (antes se esperaba secuencialmente).
-  const [reviewsRange, links, prevCountedRes, insights] = await Promise.all([
+  const [reviewsRange, links, prevCountedRes, insights, payability] = await Promise.all([
     supabase
       .from("reviews")
-      .select("rating, match_state")
+      .select("id, rating, match_state")
       .eq("sales_id", user.id)
       .is("removed_at", null)
       .eq("is_duplicate", false)
       .in("match_state", ["counted", "pending"])
       .gte("google_created_at", range.startIso)
       .lt("google_created_at", range.endIso)
-      .returns<{ rating: number; match_state: string }[]>(),
+      .returns<
+        { id: string; rating: number; match_state: string }[]
+      >(),
     supabase
       .from("share_links")
       .select("id", { count: "exact", head: true })
@@ -249,10 +262,14 @@ async function loadPanelData(range: DateRange, now: Date): Promise<PanelData> {
           .lt("google_created_at", prev.endIso)
       : Promise.resolve(null),
     loadPanelInsights(supabase, user.id, profileRes.data.director_id, range, now),
+    // Historial counted completo (una consulta): la regla de pago mira periodos previos.
+    loadPayability(supabase, user.id, range.endIso),
   ]);
 
   const rows = reviewsRange.data ?? [];
-  const counted = rows.filter((r) => r.match_state === "counted").length;
+  const countedRows = rows.filter((r) => r.match_state === "counted");
+  const counted = countedRows.length;
+  const payableCounted = countPayable(countedRows, payability);
   const pending = rows.filter((r) => r.match_state === "pending").length;
   const avgRating =
     rows.length === 0
@@ -263,6 +280,7 @@ async function loadPanelData(range: DateRange, now: Date): Promise<PanelData> {
     name: profileRes.data.full_name,
     slug: profileRes.data.slug,
     counted,
+    payableCounted,
     pending,
     prevCounted: prevCountedRes ? prevCountedRes.count ?? 0 : null,
     links: links.count ?? 0,
@@ -274,6 +292,8 @@ async function loadPanelData(range: DateRange, now: Date): Promise<PanelData> {
     messageTemplates: profileRes.data.message_templates,
     crossLocation: profileRes.data.cross_location,
     fichaOptions,
+    defaultLocationId: profileRes.data.cross_location ? pickDefaultFichaId(fichaOptions) : null,
+    locationId: profileRes.data.location_id,
   };
 }
 
@@ -499,10 +519,13 @@ export default async function PanelPage({
   // el comercial no tiene tarifa configurada (la pone admin/gestor/director).
   const rate = data.commissionRate;
   const cap = data.commissionCap;
-  const earnedEuro = commissionEuro(data.counted, rate, cap);
-  const pendingEuro = pendingCommissionEuro(data.counted, data.pending, rate, cap);
-  const paid = payableCount(data.counted, cap);
-  const overCap = isCapped(data.counted, cap);
+  // Una reseña pagable por persona y comercial: el € y el tope parten de
+  // `payableCounted`; el número grande (producción) sigue siendo `counted`.
+  const earnedEuro = commissionEuro(data.payableCounted, rate, cap);
+  const pendingEuro = pendingCommissionEuro(data.payableCounted, data.pending, rate, cap);
+  const paid = payableCount(data.payableCounted, cap);
+  const overCap = isCapped(data.payableCounted, cap);
+  const sameNote = samePersonNote(data.counted, data.payableCounted);
   const closeDate = formatCloseDate(range.to);
 
   const badges = computePanelBadges({
@@ -539,6 +562,8 @@ export default async function PanelPage({
               templates={data.messageTemplates}
               crossLocation={data.crossLocation}
               fichaOptions={data.fichaOptions}
+              defaultLocationId={data.defaultLocationId}
+              ownLocationId={data.locationId}
             />
           </>
         }
@@ -592,7 +617,7 @@ export default async function PanelPage({
                 <div style={{ marginTop: 8, fontSize: 13, color: "var(--ink-3)" }}>
                   {overCap ? (
                     <strong style={{ color: "var(--ink)", fontWeight: 500 }}>
-                      {cappedPaymentText(data.counted, cap)}
+                      {cappedPaymentText(data.payableCounted, cap)}
                     </strong>
                   ) : (
                     <>
@@ -600,6 +625,10 @@ export default async function PanelPage({
                     </>
                   )}
                 </div>
+              )}
+
+              {sameNote && (
+                <div style={{ marginTop: 6, fontSize: 12.5, color: "var(--ink-4)" }}>{sameNote}</div>
               )}
 
               {/* Importe estimado de comisión */}

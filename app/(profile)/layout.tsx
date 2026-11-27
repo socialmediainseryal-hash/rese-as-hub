@@ -4,6 +4,7 @@ import {
   Sidebar,
   ADMIN_SIDEBAR_GROUPS,
   SALES_SIDEBAR_GROUPS,
+  CROSS_LOCATION_SIDEBAR_GROUPS,
   MANAGER_SIDEBAR_GROUPS,
   OFFICE_DIRECTOR_SIDEBAR_GROUPS,
 } from "@/components/layout/Sidebar";
@@ -38,6 +39,7 @@ export default async function ProfileLayout({
     full_name: string;
     role: string;
     avatar_url: string | null;
+    cross_location: boolean;
     locations: { brand: Brand } | null;
   } | null = null;
 
@@ -49,12 +51,13 @@ export default async function ProfileLayout({
     if (!user) redirect("/login");
     const res = await supabase
       .from("profiles")
-      .select("full_name, role, avatar_url, locations:locations(brand)")
+      .select("full_name, role, avatar_url, cross_location, locations:locations(brand)")
       .eq("id", user.id)
       .maybeSingle<{
         full_name: string;
         role: string;
         avatar_url: string | null;
+        cross_location: boolean;
         locations: { brand: Brand } | null;
       }>();
     profile = res.data;
@@ -71,7 +74,9 @@ export default async function ProfileLayout({
         ? MANAGER_SIDEBAR_GROUPS
         : role === "office_director"
           ? OFFICE_DIRECTOR_SIDEBAR_GROUPS
-          : SALES_SIDEBAR_GROUPS;
+          : profile?.cross_location
+            ? CROSS_LOCATION_SIDEBAR_GROUPS
+            : SALES_SIDEBAR_GROUPS;
 
   // Unread support count for sidebar badge
   let supportUnread = 0;

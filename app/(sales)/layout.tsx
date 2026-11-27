@@ -2,6 +2,7 @@ import { Frame } from "@/components/layout/Frame";
 import {
   Sidebar,
   SALES_SIDEBAR_GROUPS,
+  CROSS_LOCATION_SIDEBAR_GROUPS,
   OFFICE_DIRECTOR_SIDEBAR_GROUPS,
 } from "@/components/layout/Sidebar";
 import {
@@ -32,6 +33,7 @@ export default async function SalesLayout({
     full_name: string;
     role: string;
     avatar_url: string | null;
+    cross_location: boolean;
     locations: { brand: Brand } | null;
   } | null = null;
 
@@ -43,12 +45,13 @@ export default async function SalesLayout({
     if (user) {
       const res = await supabase
         .from("profiles")
-        .select("full_name, role, avatar_url, locations:locations(brand)")
+        .select("full_name, role, avatar_url, cross_location, locations:locations(brand)")
         .eq("id", user.id)
         .maybeSingle<{
           full_name: string;
           role: string;
           avatar_url: string | null;
+          cross_location: boolean;
           locations: { brand: Brand } | null;
         }>();
       profile = res.data;
@@ -64,7 +67,11 @@ export default async function SalesLayout({
   }
 
   const isDirector = profile?.role === "office_director";
-  const groups = isDirector ? OFFICE_DIRECTOR_SIDEBAR_GROUPS : SALES_SIDEBAR_GROUPS;
+  const groups = isDirector
+    ? OFFICE_DIRECTOR_SIDEBAR_GROUPS
+    : profile?.cross_location
+      ? CROSS_LOCATION_SIDEBAR_GROUPS
+      : SALES_SIDEBAR_GROUPS;
   const tabs = isDirector ? DIRECTOR_MOBILE_TABS : SALES_MOBILE_TABS;
   const brand: Brand = profile?.locations?.brand ?? DEFAULT_BRAND;
   const brandLabel = getBrandLabel(brand);

@@ -32,6 +32,7 @@ import { resendSalesAccess, uploadSalesAvatar, removeSalesAvatar } from "../acti
 import { SalesEditCard } from "./SalesEditCard";
 import { ProducerSummary } from "@/components/panel/ProducerSummary";
 import { DEFAULT_COMMISSION_CAP } from "@/lib/commission";
+import { loadPayability, NOT_PAYABLE_SAME_PERSON } from "@/lib/commission-payable";
 
 // El render usa `new Date()` para el periodo de comisión y la proyección de días.
 export const dynamic = "force-dynamic";
@@ -381,9 +382,16 @@ export default async function ComercialDetallePage({ params, searchParams }: Pag
   const visitsInRange = shares.length;
   // KPIs anti-fraude (migración 015): solo cuentan reseñas NO duplicadas.
   // Los duplicados siguen apareciendo en el listado abajo con badge "Duplicada".
-  const reviewsCounted = reviews.filter(
+  const countedRows = reviews.filter(
     (r) => r.match_state === "counted" && !r.is_duplicate,
-  ).length;
+  );
+  const reviewsCounted = countedRows.length;
+  // Una reseña pagable por persona y comercial (lib/commission-payable.ts).
+  const payability = await loadPayability(supabase, sales.id, range.endIso);
+  const notPayableIds = new Set(
+    countedRows.filter((r) => payability.get(r.id) === false).map((r) => r.id),
+  );
+  const reviewsPayable = reviewsCounted - notPayableIds.size;
   const reviewsPending = reviews.filter(
     (r) => r.match_state === "pending" && !r.is_duplicate,
   ).length;
@@ -574,6 +582,7 @@ export default async function ComercialDetallePage({ params, searchParams }: Pag
           isCommissionPeriod={isCommission}
           isCurrentPeriod={isCurrentPeriod}
           counted={reviewsCounted}
+          payableCounted={reviewsPayable}
           pending={reviewsPending}
           prevCounted={insights.prevCounted}
           avgRating={summaryAvg}
@@ -843,6 +852,11 @@ export default async function ComercialDetallePage({ params, searchParams }: Pag
                       Match {r.match_state} · confianza {r.match_confidence}%
                     </span>
                     {r.is_duplicate && <DuplicateBadge />}
+                    {notPayableIds.has(r.id) && (
+                      <span style={{ color: "var(--warn)", fontWeight: 500 }}>
+                        {NOT_PAYABLE_SAME_PERSON}
+                      </span>
+                    )}
                     <GoogleReviewLink
                       placeId={r.location?.google_place_id}
                       mapsUrl={r.google_maps_url}

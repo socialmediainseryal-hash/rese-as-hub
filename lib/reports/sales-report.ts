@@ -16,6 +16,7 @@
 import { buildGoogleReviewUrl } from "@/lib/google/review-url";
 import { excelSafe } from "@/lib/reports/excel-safe";
 import { payableCount } from "@/lib/commission";
+import { NOT_PAYABLE_SAME_PERSON } from "@/lib/commission-payable";
 import type { SalesDepartment } from "@/lib/supabase/types";
 import { formatEuro } from "@/lib/utils";
 
@@ -53,6 +54,9 @@ export type SalesReportReview = {
   /** Deep-link a la reseña concreta (§4.54). Si existe, el hyperlink del
    *  Excel aterriza en ella; si no, cae a la lista de la ficha. */
   maps_url: string | null;
+  /** false = misma persona con una reseña anterior pagable en OTRA ficha
+   *  (lib/commission-payable.ts). Ausente = pagable. */
+  payable?: boolean;
 };
 
 export type SalesReportRange = {
@@ -219,11 +223,17 @@ export async function buildSalesReport(
     noteCell.font = { italic: true, color: { argb: "FF888888" } };
     ws.mergeCells(`A${noteRow}:F${noteRow}`);
   } else {
-    // Tope de reseñas bonificables (mig 026). Solo se abonan las primeras
-    // `paidCount` (las más recientes, por el orden desc); el excedente
-    // aparece como "0 € (tope)" para que la columna sume el total real.
-    const paidCount = payableCount(sorted.length, cap);
-    sorted.forEach((r, i) => {
+    // Una reseña pagable por persona (mismo autor de Google en OTRA ficha con una
+    // reseña anterior pagable, aunque sea de un periodo previo): las demás salen
+    // como "No pagable: misma persona", cuentan en "Total reseñas" pero no en €.
+    const flagged = sorted.map((r) => ({ ...r, payable: r.payable !== false }));
+    const payableTotal = flagged.filter((r) => r.payable).length;
+    // Tope de reseñas bonificables (mig 026). De las PAGABLES, solo se abonan
+    // las primeras `paidCount` (las más recientes en el orden desc de la hoja);
+    // el excedente aparece como "0 € (tope)" para que la columna sume el total.
+    const paidCount = payableCount(payableTotal, cap);
+    let payableSeen = 0;
+    flagged.forEach((r, i) => {
       const rowIdx = tableHeaderRow + 1 + i;
       ws.getCell(rowIdx, 1).value = formatReviewDateForExcel(r.google_created_at);
       ws.getCell(rowIdx, 2).value = excelSafe(r.client_name ?? "—");
@@ -239,8 +249,15 @@ export async function buildSalesReport(
       }
       // Comisión por reseña: tarifa × 1 si está dentro del tope; el excedente
       // (i >= paidCount) no se abona.
-      ws.getCell(rowIdx, 6).value =
-        rate === null ? "—" : i < paidCount ? formatEuro(rate) : "0 € (tope)";
+      let commissionCell: string;
+      if (!r.payable) {
+        commissionCell = rate === null ? NOT_PAYABLE_SAME_PERSON : `0 € (${NOT_PAYABLE_SAME_PERSON.toLowerCase()})`;
+      } else {
+        payableSeen += 1;
+        commissionCell =
+          rate === null ? "—" : payableSeen <= paidCount ? formatEuro(rate) : "0 € (tope)";
+      }
+      ws.getCell(rowIdx, 6).value = commissionCell;
     });
 
     // Fila de total de comisión al pie de la tabla (capado a paidCount).
@@ -257,7 +274,7 @@ export async function buildSalesReport(
     };
 
     // Nota explicativa cuando hay excedente sobre el tope.
-    if (cap !== null && sorted.length > cap) {
+    if (cap !== null && payableTotal > cap) {
       const noteRow = totalRow + 1;
       const noteCell = ws.getCell(`A${noteRow}`);
       noteCell.value = `Se abonan un máximo de ${cap} reseñas por periodo. El resto no genera comisión.`;

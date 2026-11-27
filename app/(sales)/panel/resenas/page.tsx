@@ -1,3 +1,4 @@
+import { loadPayability, NOT_PAYABLE_SAME_PERSON, samePersonNote } from "@/lib/commission-payable";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Topbar } from "@/components/layout/Topbar";
@@ -127,7 +128,17 @@ export default async function MisResenasPage({
   // Conjunto "computable" (no duplicadas) sobre el que se calculan los KPIs de
   // calidad, coherente con counted/pending (que también excluyen duplicadas).
   const scored = reviews.filter((r) => !r.is_duplicate);
-  const counted = scored.filter((r) => r.match_state === "counted").length;
+  const countedRows = scored.filter((r) => r.match_state === "counted");
+  const counted = countedRows.length;
+  // Una reseña pagable por persona entre fichas distintas (lib/commission-payable.ts):
+  // las demás cuentan para producción pero no para el €.
+  // El historial counted completo (una consulta), porque mira periodos previos.
+  const payability = await loadPayability(supabase, user.id, range.endIso);
+  const notPayableIds = new Set(
+    countedRows.filter((r) => payability.get(r.id) === false).map((r) => r.id),
+  );
+  const payableCounted = counted - notPayableIds.size;
+  const sameNote = samePersonNote(counted, payableCounted);
   const pending = scored.filter((r) => r.match_state === "pending").length;
   const duplicates = reviews.filter((r) => r.is_duplicate).length;
   const avgRating =
@@ -142,10 +153,10 @@ export default async function MisResenasPage({
   // tope de reseñas bonificables (mig 026).
   const rate = profile.commission_rate;
   const cap = profile.commission_cap;
-  const earnedEuro = commissionEuro(counted, rate, cap);
-  const pendingEuro = pendingCommissionEuro(counted, pending, rate, cap);
-  const paid = payableCount(counted, cap);
-  const overCap = isCapped(counted, cap);
+  const earnedEuro = commissionEuro(payableCounted, rate, cap);
+  const pendingEuro = pendingCommissionEuro(payableCounted, pending, rate, cap);
+  const paid = payableCount(payableCounted, cap);
+  const overCap = isCapped(payableCounted, cap);
 
   return (
     <>
@@ -226,9 +237,11 @@ export default async function MisResenasPage({
             sub={
               earnedEuro !== null
                 ? `≈ ${formatEuro(earnedEuro)} en comisión${
+                    sameNote ? ` · ${sameNote}` : ""
+                  }${
                     cap !== null
                       ? overCap
-                        ? ` · ${cappedPaymentText(counted, cap)}`
+                        ? ` · ${cappedPaymentText(payableCounted, cap)}`
                         : ` · ${paid} de ${cap} bonificadas`
                       : ""
                   }`
@@ -304,7 +317,12 @@ export default async function MisResenasPage({
           ) : (
             <div>
               {reviews.map((r) => (
-                <ReviewItem key={r.id} review={r} fmtDate={formatReviewDate} />
+                <ReviewItem
+                  key={r.id}
+                  review={r}
+                  fmtDate={formatReviewDate}
+                  notPayable={notPayableIds.has(r.id)}
+                />
               ))}
             </div>
           )}
@@ -317,9 +335,11 @@ export default async function MisResenasPage({
 function ReviewItem({
   review,
   fmtDate,
+  notPayable = false,
 }: {
   review: ReviewRow;
   fmtDate: (iso: string) => string;
+  notPayable?: boolean;
 }) {
   return (
     <div
@@ -400,6 +420,7 @@ function ReviewItem({
           {matchStateLabel(review.match_state)}
         </Pill>
         {review.is_duplicate && <DuplicateBadge />}
+        {notPayable && <Pill tone="warn">{NOT_PAYABLE_SAME_PERSON}</Pill>}
         <GoogleReviewLink
           placeId={review.location?.google_place_id}
           mapsUrl={review.google_maps_url}

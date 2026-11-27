@@ -12,6 +12,7 @@ import {
   payableCount,
   pendingCommissionEuro,
 } from "@/lib/commission";
+import { samePersonNote } from "@/lib/commission-payable";
 import type { PanelBadge } from "@/lib/panel-badges";
 
 /**
@@ -36,6 +37,9 @@ export type ProducerSummaryProps = {
   isCurrentPeriod: boolean;
   /** Reseñas abonables: counted, no-duplicadas, no-eliminadas, del rango. */
   counted: number;
+  /** De las `counted`, las pagables (una por persona de Google y comercial).
+   *  Si falta, se asume igual a `counted`. */
+  payableCounted?: number;
   /** Reseñas potenciales: pending del rango. */
   pending: number;
   /** Abonables del periodo anterior (comparativa); null si no aplica. */
@@ -90,6 +94,7 @@ export function ProducerSummary(props: ProducerSummaryProps) {
     isCommissionPeriod,
     isCurrentPeriod,
     counted,
+    payableCounted = props.counted,
     pending,
     prevCounted,
     avgRating,
@@ -106,10 +111,11 @@ export function ProducerSummary(props: ProducerSummaryProps) {
     rankingHref,
   } = props;
 
-  const earnedEuro = commissionEuro(counted, commissionRate, commissionCap);
-  const pendingEuro = pendingCommissionEuro(counted, pending, commissionRate, commissionCap);
-  const paid = payableCount(counted, commissionCap);
-  const overCap = isCapped(counted, commissionCap);
+  const earnedEuro = commissionEuro(payableCounted, commissionRate, commissionCap);
+  const pendingEuro = pendingCommissionEuro(payableCounted, pending, commissionRate, commissionCap);
+  const paid = payableCount(payableCounted, commissionCap);
+  const overCap = isCapped(payableCounted, commissionCap);
+  const sameNote = samePersonNote(counted, payableCounted);
 
   const monthTotal = monthBuckets.reduce((s, v) => s + v, 0);
 
@@ -165,7 +171,7 @@ export function ProducerSummary(props: ProducerSummaryProps) {
               <div style={{ marginTop: 8, fontSize: 13, color: "var(--ink-3)" }}>
                 {overCap ? (
                   <strong style={{ color: "var(--ink)", fontWeight: 500 }}>
-                    {cappedPaymentText(counted, commissionCap)}
+                    {cappedPaymentText(payableCounted, commissionCap)}
                   </strong>
                 ) : (
                   <>
@@ -173,6 +179,10 @@ export function ProducerSummary(props: ProducerSummaryProps) {
                   </>
                 )}
               </div>
+            )}
+
+            {sameNote && (
+              <div style={{ marginTop: 6, fontSize: 12.5, color: "var(--ink-4)" }}>{sameNote}</div>
             )}
 
             {earnedEuro !== null ? (

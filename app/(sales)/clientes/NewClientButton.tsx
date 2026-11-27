@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { GhostBtn } from "@/components/ui/GhostBtn";
 import { FormField as Field, formInputStyle as inputStyle } from "@/components/ui/FormField";
 import {
+  checkPriorReviewInFicha,
   createClientRecord,
   findOrphanReviewsForClient,
   type ClientRow,
@@ -16,7 +17,16 @@ import type { SavedTemplates } from "@/lib/messaging";
 import type { Brand } from "@/lib/supabase/types";
 
 /** Ficha de Google que un comercial multi-oficina puede elegir (mig 031). */
-export type FichaOption = { id: string; name: string; brand: Brand };
+export type { FichaOption } from "@/lib/clients/ficha-options";
+import type { FichaOption } from "@/lib/clients/ficha-options";
+
+type PriorMatch = { date: string; salesName: string | null };
+
+function formatPriorDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("es-ES", { day: "2-digit", month: "2-digit", year: "numeric" });
+}
 
 type NewClientButtonProps = {
   appBase: string;
@@ -28,6 +38,16 @@ type NewClientButtonProps = {
   crossLocation?: boolean;
   /** Fichas seleccionables (solo cuando crossLocation). */
   fichaOptions?: FichaOption[];
+  /** Ficha preseleccionada en el selector (multi-oficina): la de "Mis centros"
+   *  o, si no, la ficha por defecto configurada. */
+  defaultLocationId?: string | null;
+  /** Ficha del propio productor (no multi-oficina): sirve para el aviso "ya
+   *  opinó en esta ficha". Los multi-oficina usan la que eligen. */
+  ownLocationId?: string | null;
+  /** Texto del botón. Por defecto "+ Nuevo cliente". */
+  label?: string;
+  /** Botón secundario (para listas): sin el estilo primario. */
+  secondary?: boolean;
 };
 
 export function NewClientButton({
@@ -38,6 +58,10 @@ export function NewClientButton({
   templates,
   crossLocation = false,
   fichaOptions = [],
+  defaultLocationId = null,
+  ownLocationId = null,
+  label = "+ Nuevo cliente",
+  secondary = false,
 }: NewClientButtonProps) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -48,6 +72,30 @@ export function NewClientButton({
   const [autoLinkedCount, setAutoLinkedCount] = useState(0);
   const [showOrphans, setShowOrphans] = useState(false);
   const [isPending, startTransition] = useTransition();
+  // Aviso "ya opinó en esta ficha" (no bloqueante).
+  const [typedName, setTypedName] = useState("");
+  const [selectedLocationId, setSelectedLocationId] = useState<string>(defaultLocationId ?? "");
+  const [priorMatches, setPriorMatches] = useState<PriorMatch[]>([]);
+
+  // Ficha sobre la que se avisa: la elegida (multi-oficina) o la propia.
+  const warnLocationId = crossLocation ? selectedLocationId : ownLocationId ?? "";
+
+  useEffect(() => {
+    if (!open || !warnLocationId || typedName.trim().length < 2) {
+      setPriorMatches([]);
+      return;
+    }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      checkPriorReviewInFicha({ locationId: warnLocationId, fullName: typedName }).then((r) => {
+        if (!cancelled) setPriorMatches(r.ok ? r.matches : []);
+      });
+    }, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [open, warnLocationId, typedName]);
 
   function close() {
     // Si se llegó a crear un cliente, refrescamos la lista AHORA (al cerrar),
@@ -58,6 +106,9 @@ export function NewClientButton({
     setError(null);
     setCreated(null);
     setPickedLocationId(null);
+    setTypedName("");
+    setSelectedLocationId(defaultLocationId ?? "");
+    setPriorMatches([]);
     setOrphanCandidates([]);
     setAutoLinkedCount(0);
     setShowOrphans(false);
@@ -99,8 +150,8 @@ export function NewClientButton({
 
   return (
     <>
-      <GhostBtn primary onClick={() => setOpen(true)}>
-        + Nuevo cliente
+      <GhostBtn primary={!secondary} onClick={() => setOpen(true)}>
+        {label}
       </GhostBtn>
 
       {open && !created && (
@@ -144,6 +195,8 @@ export function NewClientButton({
                     minLength={2}
                     maxLength={120}
                     autoFocus
+                    value={typedName}
+                    onChange={(e) => setTypedName(e.target.value)}
                     style={inputStyle}
                   />
                 </Field>
@@ -152,7 +205,13 @@ export function NewClientButton({
                     label="Oficina"
                     hint="A qué ficha de Google irá la reseña del cliente (según la promoción que ha comprado)."
                   >
-                    <select name="locationId" required defaultValue="" style={inputStyle}>
+                    <select
+                      name="locationId"
+                      required
+                      value={selectedLocationId}
+                      onChange={(e) => setSelectedLocationId(e.target.value)}
+                      style={inputStyle}
+                    >
                       <option value="" disabled>
                         Elige la oficina…
                       </option>
@@ -163,6 +222,31 @@ export function NewClientButton({
                       ))}
                     </select>
                   </Field>
+                )}
+                {priorMatches.length > 0 && (
+                  <div
+                    role="status"
+                    style={{
+                      padding: "8px 10px",
+                      background: "var(--warn-bg)",
+                      color: "var(--warn)",
+                      borderRadius: 8,
+                      fontSize: 12.5,
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    Puede que esta persona ya haya opinado en esta ficha y Google no le deje
+                    escribir otra:{" "}
+                    {priorMatches
+                      .map(
+                        (m) =>
+                          `reseña del ${formatPriorDate(m.date)}${
+                            m.salesName ? ` (${m.salesName})` : " (sin comercial)"
+                          }`,
+                      )
+                      .join("; ")}
+                    . Puedes crear el enlace igualmente.
+                  </div>
                 )}
                 <Field
                   label="Teléfono (opcional)"

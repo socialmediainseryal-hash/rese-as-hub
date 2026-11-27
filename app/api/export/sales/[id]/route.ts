@@ -8,6 +8,7 @@ import {
   buildSalesReportFilename,
   type SalesReportReview,
 } from "@/lib/reports/sales-report";
+import { loadPayability } from "@/lib/commission-payable";
 import type { Role, SalesDepartment } from "@/lib/supabase/types";
 
 /**
@@ -46,6 +47,7 @@ type ProfileRow = {
 };
 
 type ReviewRow = {
+  id: string;
   google_created_at: string;
   rating: number;
   author_name: string;
@@ -133,7 +135,7 @@ export async function GET(
   const { data: reviewsRaw, error: reviewsErr } = await admin
     .from("reviews")
     .select(
-      "google_created_at, rating, author_name, google_maps_url, client:clients(full_name), location:locations(google_place_id)",
+      "id, google_created_at, rating, author_name, google_maps_url, client:clients(full_name), location:locations(google_place_id)",
     )
     .eq("sales_id", salesId)
     .eq("match_state", "counted")
@@ -149,7 +151,12 @@ export async function GET(
     return NextResponse.json({ error: "query_failed" }, { status: 500 });
   }
 
+  // Historial counted completo del comercial (una consulta): la regla de pago
+  // mira periodos previos y fichas distintas.
+  const payability = await loadPayability(admin, salesId, range.endIso);
+
   const reviews: SalesReportReview[] = (reviewsRaw ?? []).map((r) => ({
+    payable: payability.get(r.id) !== false,
     google_created_at: r.google_created_at,
     rating: r.rating,
     author_name: r.author_name,

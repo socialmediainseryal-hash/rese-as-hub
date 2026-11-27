@@ -152,6 +152,7 @@ Migraciones SQL: ejecutar en Supabase Dashboard → SQL Editor en orden numéric
 | feat(export) · "Informe Jorge": 2º botón de exportación (ámbar, solo admin+gestor) en la card de `/comerciales`. Excel de 4 hojas departamentales maquetadas para **A3** replicando el parte manual (celdas amarillas: título del mes, columna del mes actual, fila total). 5 columnas (Nombre · Fecha incorp. · Zona · Reseñas [periodo anterior] · Reseñas [periodo actual]) + notas; sin comisiones ni hoja Detalle. Nacional = lista plana con cabecera de la ficha de Oropesa; Internacional = Oropesa solo comerciales internacionales. Columnas = **periodos de FACTURACIÓN (20→19)**, nombrados por su mes de cierre. Responsables incluidos solo si tienen reseñas. Sin migración (§4.63) | ✅ (2026-07-31) |
 | feat(comerciales) · Opciones de idioma redefinidas (`SALES_LANGUAGES`): 7 idiomas individuales (Inglés · Rumano · Polaco · Francés · Ruso · Búlgaro · Húngaro) en vez de 4 agrupados. Texto libre → sin migración. Reasignación de los 18 internacionales a mano (§4.64) | ✅ (2026-07-31) |
 | polish(export/jorge) · Zona = nombre corto de ficha (`jorgeZoneFor`: sin prefijo de marca ni "Madrid ") · celdas de conteo con `0` (no vacías) · se omite la cabecera de valoración si la ficha no la tiene configurada (antes salía "pendiente de configurar…") (§4.63) | ✅ (2026-07-31) |
+| feat · Escrituradora: cualquier ficha conectada (ficha por defecto `CROSS_LOCATION_DEFAULT_FICHA`), panel "Mis centros", aviso "ya opinó en esta ficha" y una reseña pagable por persona entre fichas distintas (historial completo, anónimos siempre pagables). Sin migración; **"Ver como" pendiente** (plan por fases) (§4.65) | ✅ A (2026-11) · ⏳ B |
 
 ### Vista mobile (Fase 3.b + extensión director)
 Roles con vista mobile (`≤767px`): **sales** (fase 3.b) y **office_director** (extensión migración 011). Admin y reviews_manager siguen desktop-only por diseño (uso en oficina). Implementado con **CSS media queries puras** (sin hooks JS, sin route group duplicado, sin flicker SSR) con clases prefijadas `m-*` al final de [`app/globals.css`](app/globals.css).
@@ -1350,6 +1351,32 @@ Segundo botón de exportación (junto al "Descargar Excel" negro), **ámbar/dora
 ⚠️ **Reasignación de datos existentes**: cambiar la constante NO reescribe los valores ya guardados. Los 18 internacionales se reasignaron a mano (5 `Inglés/Nórdico`→`Inglés` + 1 `Ruso/Búlgaro/Húngaro`→`Búlgaro` vía PATCH directo con service-role el 2026-07-31; el resto ya casaban con una opción nueva). Al abrir "Editar" un comercial con un valor viejo, el `<select>` sale **en blanco** (su valor no está en la lista) → hay que elegir uno nuevo antes de Guardar.
 
 ---
+
+### 4.65 Escrituradora: cualquier ficha, "Mis centros", aviso de reseña previa y una reseña pagable por persona (2026-11)
+
+Amplía §4.60 (comercial multi-oficina, mig 031/032). **Sin migración.**
+
+**Fichas disponibles.** En el alta de cliente (`NewClientButton`, `createClientRecord`) un productor `cross_location` elige **cualquier ficha con `oauth_status = 'connected'`**, no solo las `escrituracion_target` ([lib/clients/ficha-options.ts](lib/clients/ficha-options.ts) `loadConnectedFichas`; no existe columna de "activa", conectada es el criterio: una ficha en `error` sale del selector hasta reconectarla). **Ficha por defecto: Castellón**, configurable sin migración con la variable de entorno `CROSS_LOCATION_DEFAULT_FICHA` (texto contenido en el nombre de la ficha, sin acentos ni mayúsculas, p.ej. `oropesa`); si ninguna casa, el selector queda vacío (`pickDefaultFichaId`). `escrituracion_target` **sigue vivo solo para reclamar huérfanas** (mig 032): ese alcance no cambia. `/api/sync/now` ya sincronizaba las fichas de `clients.location_id`; solo cae a las `escrituracion_target` si no tiene clientes.
+
+**"Mis centros"** (`/panel/centros`, solo `cross_location`; los demás se redirigen a `/panel`; item en `CROSS_LOCATION_SIDEBAR_GROUPS`): todas las fichas conectadas con nombre, marca, nº de reseñas y valoración media **de nuestra BD** (no duplicadas ni eliminadas; service-role solo para agregados) y botón "Crear enlace" que abre el alta con esa ficha preseleccionada.
+
+**Atribución.** El matcher **no depende** de `escrituracion_target` ni del roster para atribuir por nombre + ventana: `loadCandidates` filtra por `share_links.location_id` (= ficha del cliente). La atribución **por mención** sí necesita estar en el roster de la ficha: `addCrossLocationToRosters` añade a la escrituradora al roster de cada ficha donde tiene algún cliente; donde no tiene, una mención suya no la atribuye (documentado, no se cambia). Tests: `lib/matching/__tests__/cross-location.test.ts`.
+
+**Aviso "ya opinó en esta ficha"** (todos los productores, no bloqueante): `checkPriorReviewInFicha` ([clientes/actions.ts](app/(sales)/clientes/actions.ts)) con `findPriorReviews` ([lib/clients/prior-review.ts](lib/clients/prior-review.ts)): `sameGoogleAuthor` (≥90, transliteración), nombre del cliente de **al menos dos palabras** y autores anónimos excluidos (para `sameGoogleAuthor` "sin nombre" = "misma cuenta" y avisaría de todo). Muestra fecha y comercial; lee con service-role y devuelve solo esos dos datos.
+
+**Una reseña pagable por persona y comercial** ([lib/commission-payable.ts](lib/commission-payable.ts)). Reglas:
+1. Solo entre reseñas de **fichas distintas**. Dos del mismo autor en la misma ficha son siempre pagables (Google solo permite una por cuenta y ficha: son personas distintas).
+2. **Los anónimos nunca se agrupan** con nadie: siempre pagables (queda la dedupe por cliente de §4.61).
+3. Se compara con **todo el historial `counted`** del comercial: es no pagable si ese autor ya tiene con él una reseña anterior **pagable** en **otra ficha**, aunque sea de un periodo previo. `computePayability` es pura (recorre por fecha y compara solo con anteriores pagables); `loadPayability` hace **una consulta paginada por comercial** (1.000 filas por página, 4 columnas), no una por reseña.
+- Las no pagables **siguen contando** para producción y ranking (`counted` intacto); solo dejan de sumar en `payableCount`, €, tope y Excel, y salen como "No pagable: misma persona". Mismo autor con comerciales distintos se paga a cada uno (se calcula por comercial).
+- Aplicado en `/panel`, `/panel/resenas`, ficha de gestión (`ProducerSummary`) y Excel individual (`SalesReportReview.payable`). `pendingCommissionEuro` sigue sumando las `pending` sin esta regla.
+
+**Pendiente · punto 6 "Ver como" (solo admin, solo lectura).** No empezado: toca ~40 ficheros con `auth.getUser()` y loaders atados a la sesión (RLS como único filtro). Plan por fases:
+- **Base**: `getViewContext()` → `{ viewerId, subjectId, readOnly, client }` (con `?viewAs=<id>` válido y rol `admin`, `client` service-role y `subjectId` el visto; nunca otro admin ni gestor; sin tokens ni sesiones del usuario); franja fija "Estás viendo ReseñaHub como [nombre] · Solo lectura · Salir"; `audit_log 'view_as_started'` en una ruta de entrada propia; guarda común `assertNotViewAs()` en las 10 `actions.ts` con `"use server"` (comprobación en servidor).
+- **Fase 1**: panel, "Mis reseñas" y "Mis centros" (extraer loaders a `lib/views/*` con `subjectId`).
+- **Fase 2**: ranking, clientes y su ficha, enlaces, plantillas.
+- **Fase 3**: responsable (`office_director`): dashboard, comerciales y ranking del equipo.
+- Con service-role cada consulta lleva filtro explícito (`sales_id = subject`, `director_id = subject` en el responsable) y tests que demuestren que no se ve nada fuera del alcance de su RLS. Riesgo principal: una server action sin guarda.
 
 ## 5. Setup en otro Mac
 

@@ -13,6 +13,7 @@ import {
   type OrphanReviewInput,
 } from "@/lib/clients/orphan-reviews";
 import { decideDuplicateForClient } from "@/lib/cron/duplicate-detection";
+import { findPriorReviews, type PriorReviewCandidate } from "@/lib/clients/prior-review";
 import type { Role } from "@/lib/supabase/types";
 
 const createClientSchema = z.object({
@@ -80,13 +81,14 @@ export async function createClientRecord(
     if (!parsed.data.locationId) {
       return { ok: false, error: "Elige la oficina del cliente (a qué ficha de Google irá la reseña)." };
     }
-    // Defensa en profundidad: la ficha debe ser una marcada como destino de
-    // escrituración (escrituracion_target). La RLS deja al sales leer locations.
+    // Defensa en profundidad: la ficha debe existir y estar CONECTADA (cualquiera,
+    // no solo las de escrituracion_target: ese flag queda para reclamar huérfanas,
+    // mig 032). La RLS deja al sales leer locations.
     const { data: targetLoc } = await supabase
       .from("locations")
       .select("id")
       .eq("id", parsed.data.locationId)
-      .eq("escrituracion_target", true)
+      .eq("oauth_status", "connected")
       .maybeSingle<{ id: string }>();
     if (!targetLoc) {
       return { ok: false, error: "Oficina no válida." };
@@ -542,4 +544,56 @@ export async function linkOrphanReviewToClient(
   revalidatePath("/dashboard");
   revalidatePath("/manager/resenas");
   return { ok: true };
+}
+
+/**
+ * Aviso no bloqueante "puede que esta persona ya haya opinado en esta ficha".
+ * Cualquier productor autenticado. Lee con service-role porque la RLS de un
+ * `sales` solo le deja ver SUS reseñas, y el aviso necesita las de toda la
+ * ficha. Devuelve solo fecha y nombre del comercial (lo que pide el aviso),
+ * nunca texto ni valoración.
+ */
+export async function checkPriorReviewInFicha(input: {
+  locationId: string;
+  fullName: string;
+}): Promise<
+  | { ok: true; matches: { date: string; salesName: string | null }[] }
+  | { ok: false; error: string }
+> {
+  const parsed = z
+    .object({ locationId: z.string().uuid(), fullName: z.string().min(2).max(120) })
+    .safeParse(input);
+  if (!parsed.success) return { ok: true, matches: [] };
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "No autenticado." };
+
+  const admin = createServiceClient();
+  const { data } = await admin
+    .from("reviews")
+    .select("author_name, google_created_at, sales:profiles!reviews_sales_id_fkey(full_name)")
+    .eq("location_id", parsed.data.locationId)
+    .is("removed_at", null)
+    .order("google_created_at", { ascending: false })
+    .limit(5000)
+    .returns<
+      {
+        author_name: string;
+        google_created_at: string;
+        sales: { full_name: string } | null;
+      }[]
+    >();
+
+  const candidates: PriorReviewCandidate[] = (data ?? []).map((r) => ({
+    author_name: r.author_name,
+    google_created_at: r.google_created_at,
+    sales_name: r.sales?.full_name ?? null,
+  }));
+  const matches = findPriorReviews(parsed.data.fullName, candidates)
+    .slice(0, 3)
+    .map((m) => ({ date: m.google_created_at, salesName: m.sales_name }));
+  return { ok: true, matches };
 }

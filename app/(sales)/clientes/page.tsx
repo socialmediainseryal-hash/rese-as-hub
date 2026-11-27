@@ -2,7 +2,8 @@ import { Topbar } from "@/components/layout/Topbar";
 import { Card } from "@/components/ui/Card";
 import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
-import { NewClientButton, type FichaOption } from "./NewClientButton";
+import { NewClientButton } from "./NewClientButton";
+import { loadConnectedFichas, pickDefaultFichaId, type FichaOption } from "@/lib/clients/ficha-options";
 import { ClientRowItem } from "./ClientRowItem";
 import type { ClientRow } from "./actions";
 import { DEFAULT_BRAND, getBrandBreadcrumb } from "@/lib/branding";
@@ -13,6 +14,7 @@ type SalesProfile = {
   full_name: string;
   slug: string;
   cross_location: boolean;
+  location_id: string | null;
   locations: { brand: Brand } | null;
   message_templates: SavedTemplates;
 };
@@ -21,6 +23,7 @@ const DEMO_PROFILE: SalesProfile = {
   full_name: "Mateo Salgado",
   slug: "mateo-salgado",
   cross_location: false,
+  location_id: null,
   locations: null,
   message_templates: null,
 };
@@ -41,7 +44,7 @@ export default async function ClientesPage() {
       const [profileRes, clientsRes] = await Promise.all([
         supabase
           .from("profiles")
-          .select("full_name, slug, cross_location, message_templates, locations:locations(brand)")
+          .select("full_name, slug, cross_location, location_id, message_templates, locations:locations(brand)")
           .eq("id", user.id)
           .maybeSingle<SalesProfile>(),
         supabase
@@ -59,15 +62,9 @@ export default async function ClientesPage() {
       }
 
       // Comercial multi-oficina (mig 031): cargar las fichas que puede elegir
-      // por cliente (escrituracion_target). Para el resto no hace falta.
+      // por cliente (cualquier ficha conectada). Para el resto no hace falta.
       if (salesProfile?.cross_location) {
-        const { data: fichas } = await supabase
-          .from("locations")
-          .select("id, name, brand")
-          .eq("escrituracion_target", true)
-          .order("name")
-          .returns<FichaOption[]>();
-        fichaOptions = fichas ?? [];
+        fichaOptions = await loadConnectedFichas(supabase);
       }
     }
   } else {
@@ -76,6 +73,7 @@ export default async function ClientesPage() {
 
   const profile = salesProfile ?? DEMO_PROFILE;
   const crossLocation = profile.cross_location === true;
+  const defaultLocationId = crossLocation ? pickDefaultFichaId(fichaOptions) : null;
   const brand: Brand = profile.locations?.brand ?? DEFAULT_BRAND;
   const appBase = process.env.NEXT_PUBLIC_APP_URL ?? "https://reseñahub.es";
   // Marca por ficha (multi-oficina): el mensaje de cada cliente usa la marca de
@@ -105,6 +103,8 @@ export default async function ClientesPage() {
             templates={profile.message_templates}
             crossLocation={crossLocation}
             fichaOptions={fichaOptions}
+            defaultLocationId={defaultLocationId}
+            ownLocationId={profile.location_id}
           />
         }
       />
@@ -165,6 +165,8 @@ export default async function ClientesPage() {
               templates={profile.message_templates}
               crossLocation={crossLocation}
               fichaOptions={fichaOptions}
+              defaultLocationId={defaultLocationId}
+              ownLocationId={profile.location_id}
             />
           </Card>
         ) : (

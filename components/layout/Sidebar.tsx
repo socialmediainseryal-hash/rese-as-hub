@@ -396,6 +396,23 @@ export const SALES_SIDEBAR_GROUPS: SidebarGroup[] = [
   },
 ];
 
+/**
+ * Sidebar del productor multi-oficina ("escrituradora", mig 031): el de
+ * `sales` + "Mis centros". Es una constante (no una función) porque este
+ * módulo es cliente y el layout del servidor solo puede pasar sus valores.
+ */
+export const CROSS_LOCATION_SIDEBAR_GROUPS: SidebarGroup[] = SALES_SIDEBAR_GROUPS.map((g) =>
+  g.id === "main"
+    ? {
+        ...g,
+        items: [
+          ...g.items,
+          { id: "centros", label: "Mis centros", href: "/panel/centros", icon: MapPin },
+        ],
+      }
+    : g,
+);
+
 export const MANAGER_SIDEBAR_GROUPS: SidebarGroup[] = [
   {
     id: "main",
