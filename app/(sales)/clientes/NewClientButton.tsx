@@ -215,11 +215,39 @@ export function NewClientButton({
                       <option value="" disabled>
                         Elige la oficina…
                       </option>
-                      {fichaOptions.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.name}
-                        </option>
-                      ))}
+                      {/* Mismo orden que "Mis centros": principal, preferentes y,
+                          aparte, el resto. Las fichas llegan ya ordenadas con su
+                          `tier` (lib/clients/ficha-options.ts). */}
+                      {fichaOptions.some((f) => f.tier === "principal" || f.tier === "preferred") && (
+                        <optgroup label="Centros principales">
+                          {fichaOptions
+                            .filter((f) => f.tier === "principal" || f.tier === "preferred")
+                            .map((f) => (
+                              <option key={f.id} value={f.id}>
+                                {f.tier === "principal" ? `${f.name} (principal)` : f.name}
+                              </option>
+                            ))}
+                        </optgroup>
+                      )}
+                      {fichaOptions.some((f) => f.tier === "other") && (
+                        <optgroup label="Otros centros">
+                          {fichaOptions
+                            .filter((f) => f.tier === "other")
+                            .map((f) => (
+                              <option key={f.id} value={f.id}>
+                                {f.name}
+                              </option>
+                            ))}
+                        </optgroup>
+                      )}
+                      {/* Fichas sin `tier` (no ordenadas): lista plana. */}
+                      {fichaOptions
+                        .filter((f) => !f.tier)
+                        .map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.name}
+                          </option>
+                        ))}
                     </select>
                   </Field>
                 )}
