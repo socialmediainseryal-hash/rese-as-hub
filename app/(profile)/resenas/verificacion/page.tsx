@@ -2,7 +2,7 @@ import { Topbar } from "@/components/layout/Topbar";
 import { Card } from "@/components/ui/Card";
 import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
-import { ReviewVerificationRow } from "./ReviewVerificationRow";
+import { ReviewVerificationRow, type ReassignmentEntry } from "./ReviewVerificationRow";
 import { Pagination } from "@/components/ui/Pagination";
 import { getCurrentUserBrand } from "@/lib/supabase/current-brand";
 import { getBrandBreadcrumb } from "@/lib/branding";
@@ -252,6 +252,45 @@ export default async function ResenasVerificacionPage({
   ]);
 
   const reviews = reviewsRes.data ?? [];
+
+  // Historial de reasignaciones (con motivo): SOLO admin y reviews_manager. La
+  // RLS de la tabla (mig 035) ya lo impide al resto; aquí ni se consulta.
+  const historyByReview = new Map<string, ReassignmentEntry[]>();
+  if ((viewerRole === "admin" || viewerRole === "reviews_manager") && reviews.length > 0) {
+    const { data: hist } = await supabase
+      .from("review_reassignments")
+      .select(
+        "id, review_id, created_at, reason, actor:profiles!review_reassignments_actor_id_fkey(full_name), from_sales:profiles!review_reassignments_from_sales_id_fkey(full_name), to_sales:profiles!review_reassignments_to_sales_id_fkey(full_name)",
+      )
+      .in(
+        "review_id",
+        reviews.map((r) => r.id),
+      )
+      .order("created_at", { ascending: false })
+      .returns<
+        {
+          id: string;
+          review_id: string;
+          created_at: string;
+          reason: string | null;
+          actor: { full_name: string } | null;
+          from_sales: { full_name: string } | null;
+          to_sales: { full_name: string } | null;
+        }[]
+      >();
+    for (const h of hist ?? []) {
+      const arr = historyByReview.get(h.review_id) ?? [];
+      arr.push({
+        id: h.id,
+        created_at: h.created_at,
+        reason: h.reason,
+        actor: h.actor?.full_name ?? null,
+        from_sales: h.from_sales?.full_name ?? null,
+        to_sales: h.to_sales?.full_name ?? null,
+      });
+      historyByReview.set(h.review_id, arr);
+    }
+  }
   const pendingCount = pendingCountRes.count ?? 0;
   const unmatchedCount = unmatchedCountRes.count ?? 0;
   const removedCount = removedCountRes.count ?? 0;
@@ -599,6 +638,7 @@ export default async function ResenasVerificacionPage({
               salesOptions={salesOptions}
               viewerRole={viewerRole}
               viewerId={viewerId}
+              history={historyByReview.get(r.id) ?? []}
             />
           ))
         )}

@@ -37,6 +37,16 @@ type Review = {
   location: { id: string; name: string; google_place_id: string | null } | null;
 };
 
+/** Una entrada del historial de reasignaciones (solo admin y gestor la reciben). */
+export type ReassignmentEntry = {
+  id: string;
+  created_at: string;
+  reason: string | null;
+  actor: string | null;
+  from_sales: string | null;
+  to_sales: string | null;
+};
+
 type SalesOption = {
   id: string;
   full_name: string;
@@ -50,11 +60,14 @@ export function ReviewVerificationRow({
   salesOptions,
   viewerRole,
   viewerId,
+  history = [],
 }: {
   review: Review;
   salesOptions: SalesOption[];
   viewerRole: Role;
   viewerId: string;
+  /** Solo se pasa a admin y reviews_manager; el resto la recibe vacía. */
+  history?: ReassignmentEntry[];
 }) {
   const router = useRouter();
   const isSales = viewerRole === "sales";
@@ -72,7 +85,12 @@ export function ReviewVerificationRow({
       router={router}
     />
   ) : (
-    <FullRow review={review} salesOptions={salesOptions} router={router} />
+    <FullRow
+      review={review}
+      salesOptions={salesOptions}
+      router={router}
+      history={viewerRole === "admin" || viewerRole === "reviews_manager" ? history : []}
+    />
   );
 }
 
@@ -84,12 +102,15 @@ function FullRow({
   review,
   salesOptions,
   router,
+  history,
 }: {
   review: Review;
   salesOptions: SalesOption[];
   router: ReturnType<typeof useRouter>;
+  history: ReassignmentEntry[];
 }) {
   const [reassigning, setReassigning] = useState(false);
+  const [reason, setReason] = useState("");
   const [selectedSalesId, setSelectedSalesId] = useState<string>(
     review.sales?.id ?? "",
   );
@@ -142,6 +163,7 @@ function FullRow({
         reviewId: review.id,
         salesId: selectedSalesId,
         clientId: selectedClientId || null,
+        reason: reason.trim() === "" ? null : reason,
       });
       if (!r.ok) {
         setError(r.error);
@@ -156,6 +178,7 @@ function FullRow({
       <ReviewHeader review={review} />
       {review.text && <ReviewText text={review.text} />}
       <MatcherProposal review={review} />
+      {history.length > 0 && <ReassignmentHistory entries={history} />}
 
       {reassigning && (
         <div
@@ -211,6 +234,19 @@ function FullRow({
               </select>
             </label>
           </div>
+          <label style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 4 }}>
+            <span style={fieldLabel}>Motivo (opcional, recomendado)</span>
+            <textarea
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              maxLength={500}
+              rows={2}
+              style={{ ...inputStyle, resize: "vertical", fontFamily: "inherit" }}
+            />
+            <span style={{ fontSize: 11.5, color: "var(--ink-4)" }}>
+              Solo lo ven admins y gestores. Te servirá para recordar por qué se cambió.
+            </span>
+          </label>
           <div
             style={{
               marginTop: 12,
@@ -221,6 +257,7 @@ function FullRow({
           >
             <GhostBtn
               onClick={() => {
+                setReason("");
                 setReassigning(false);
                 setSelectedSalesId(review.sales?.id ?? "");
                 setSelectedClientId(review.client?.id ?? "");
@@ -786,3 +823,39 @@ const inputStyle: React.CSSProperties = {
   background: "var(--surface)",
   color: "var(--ink)",
 };
+
+/** Historial de reasignaciones: fecha, quién, de quién a quién y el motivo. */
+function ReassignmentHistory({ entries }: { entries: ReassignmentEntry[] }) {
+  return (
+    <div
+      style={{
+        marginTop: 14,
+        padding: "10px 14px",
+        border: "1px dashed var(--line-strong)",
+        borderRadius: 10,
+        background: "var(--surface)",
+      }}
+    >
+      <div style={sectionLabel}>Historial de reasignaciones</div>
+      <ul style={{ margin: "8px 0 0", padding: 0, listStyle: "none", display: "grid", gap: 6 }}>
+        {entries.map((e) => (
+          <li key={e.id} style={{ fontSize: 12.5, color: "var(--ink-2)", lineHeight: 1.5 }}>
+            <span style={{ color: "var(--ink-4)" }}>
+              {new Date(e.created_at).toLocaleDateString("es-ES", {
+                day: "2-digit",
+                month: "short",
+                year: "numeric",
+              })}
+            </span>{" "}
+            · {e.actor ?? "—"}: {e.from_sales ?? "sin atribuir"} → {e.to_sales ?? "—"}
+            {e.reason ? (
+              <div style={{ color: "var(--ink-3)", fontStyle: "italic" }}>«{e.reason}»</div>
+            ) : (
+              <span style={{ color: "var(--ink-4)" }}> · sin motivo</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

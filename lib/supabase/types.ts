@@ -391,6 +391,36 @@ export type Database = {
         Update: Partial<Database["public"]["Tables"]["support_read_receipts"]["Insert"]>;
         Relationships: [];
       };
+      /** Migración 035. Historial de reasignaciones con motivo; solo lo leen
+       *  admin y reviews_manager (escribe solo service-role). */
+      review_reassignments: {
+        Row: {
+          id: string;
+          review_id: string;
+          created_at: string;
+          actor_id: string | null;
+          actor_role: string;
+          from_sales_id: string | null;
+          to_sales_id: string | null;
+          from_client_id: string | null;
+          to_client_id: string | null;
+          reason: string | null;
+        };
+        Insert: {
+          id?: string;
+          review_id: string;
+          created_at?: string;
+          actor_id?: string | null;
+          actor_role: string;
+          from_sales_id?: string | null;
+          to_sales_id?: string | null;
+          from_client_id?: string | null;
+          to_client_id?: string | null;
+          reason?: string | null;
+        };
+        Update: Partial<Database["public"]["Tables"]["review_reassignments"]["Insert"]>;
+        Relationships: [];
+      };
       support_internal_notes: {
         Row: {
           id: string;

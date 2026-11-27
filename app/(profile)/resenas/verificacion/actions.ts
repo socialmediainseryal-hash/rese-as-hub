@@ -9,6 +9,8 @@ import {
   decideDuplicateForClient,
   promoteNextPrincipal,
 } from "@/lib/cron/duplicate-detection";
+import { recordReassignment } from "@/lib/review-reassignments";
+import { canSalesClaimInLocation } from "@/lib/auth/claim-scope";
 import type { Role } from "@/lib/supabase/types";
 import {
   canPerformAction,
@@ -115,22 +117,42 @@ async function assertReviewInScope(
     if (data.sales_id !== null) {
       return { ok: false, error: "Esta reseña ya está atribuida." };
     }
-    // Comercial multi-oficina (mig 031/032): puede reclamar huérfanas de
-    // CUALQUIER ficha de escrituración (no tiene location_id propia).
+    // Comercial multi-oficina (mig 031/032/034): puede reclamar huérfanas de las
+    // fichas de escrituración Y de cualquier ficha donde tenga un cliente propio.
+    // Para un sales normal ambos flags quedan en false (no se consultan).
+    let isEscrituracionTarget = false;
+    let hasOwnClientThere = false;
     if (actor.crossLocation) {
-      const { data: loc } = await admin
-        .from("locations")
-        .select("id")
-        .eq("id", data.location_id)
-        .eq("escrituracion_target", true)
-        .maybeSingle<{ id: string }>();
-      if (!loc) {
-        return { ok: false, error: "Esta reseña no es de una de tus oficinas." };
-      }
-      return { ok: true };
+      const [{ data: loc }, { data: ownClient }] = await Promise.all([
+        admin
+          .from("locations")
+          .select("id")
+          .eq("id", data.location_id)
+          .eq("escrituracion_target", true)
+          .maybeSingle<{ id: string }>(),
+        admin
+          .from("clients")
+          .select("id")
+          .eq("sales_id", actor.userId)
+          .eq("location_id", data.location_id)
+          .limit(1)
+          .maybeSingle<{ id: string }>(),
+      ]);
+      isEscrituracionTarget = !!loc;
+      hasOwnClientThere = !!ownClient;
     }
-    if (!actor.locationId || data.location_id !== actor.locationId) {
-      return { ok: false, error: "Esta reseña no es de tu ficha." };
+    if (
+      !canSalesClaimInLocation(actor, data.location_id, {
+        isEscrituracionTarget,
+        hasOwnClientThere,
+      })
+    ) {
+      return {
+        ok: false,
+        error: actor.crossLocation
+          ? "Esta reseña no es de una de tus oficinas."
+          : "Esta reseña no es de tu ficha.",
+      };
     }
     return { ok: true };
   }
@@ -337,6 +359,15 @@ const reassignSchema = z.object({
   reviewId: z.string().uuid(),
   salesId: z.string().uuid(),
   clientId: z.string().uuid().optional().nullable(),
+  // Motivo opcional. Solo lo ven admin y reviews_manager (tabla
+  // review_reassignments, mig 035); NO se guarda en `reviews`, que leen los
+  // comerciales.
+  reason: z
+    .string()
+    .max(500, "El motivo admite hasta 500 caracteres.")
+    .optional()
+    .nullable()
+    .transform((v) => (v && v.trim() !== "" ? v.trim() : null)),
 });
 
 /**
@@ -397,10 +428,11 @@ export async function reassignReview(input: z.input<typeof reassignSchema>) {
   const adminSrv = createServiceClient();
   const { data: current } = await adminSrv
     .from("reviews")
-    .select("client_id, google_created_at, is_duplicate, author_name")
+    .select("client_id, sales_id, google_created_at, is_duplicate, author_name")
     .eq("id", parsed.data.reviewId)
     .maybeSingle<{
       client_id: string | null;
+      sales_id: string | null;
       google_created_at: string;
       is_duplicate: boolean;
       author_name: string | null;
@@ -464,6 +496,19 @@ export async function reassignReview(input: z.input<typeof reassignSchema>) {
     demoted_review_id: dup.demotedReviewId,
     promoted_orphan_review_id: promotedOrphanId,
   });
+  // Historial con motivo (mig 035). Traza secundaria: si falla, la reasignación
+  // ya está hecha y solo se registra el fallo en logs (nunca lanza).
+  await recordReassignment(adminSrv, {
+    review_id: parsed.data.reviewId,
+    actor_id: actor.userId,
+    actor_role: actor.role,
+    from_sales_id: current?.sales_id ?? null,
+    to_sales_id: parsed.data.salesId,
+    from_client_id: previousClientId,
+    to_client_id: newClientId,
+    reason: parsed.data.reason,
+  });
+
   revalidatePath("/resenas/verificacion");
   return { ok: true as const };
 }

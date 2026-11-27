@@ -75,3 +75,57 @@ describe("attributeReview — escrituradora (cualquier ficha, sin roster)", () =
     expect(r.sales_id).toBe("escrituradora");
   });
 });
+
+/**
+ * Roster de Oropesa con DOS comerciales parecidas:
+ *   - Victoria Ruano (escrituradora, cross_location, con cliente en Oropesa)
+ *   - Viktoria Milenova Doycheva (comercial de Oropesa)
+ * La mención compara por TOKEN COMPLETO normalizado (sin acentos, minúsculas):
+ * "victoria" y "viktoria" son tokens distintos, así que NO hay ambigüedad entre
+ * ellas por la grafía. Estos tests documentan el comportamiento ACTUAL.
+ */
+describe("atribución por mención: Victoria Ruano vs Viktoria Doycheva (roster de Oropesa)", () => {
+  const roster = [
+    { sales_id: "ruano", full_name: "Victoria Ruano", role: "sales" as const },
+    { sales_id: "doycheva", full_name: "Viktoria Milenova Doycheva", role: "sales" as const },
+  ];
+  const base = { google_review_id: "g-m", author_name: "Zoe Nadie", google_created_at: REVIEW_AT };
+
+  it("«Victoria» (con c) SÍ cuenta hoy, para Victoria Ruano: no es ambigua", () => {
+    const r = attributeReview({ ...base, text: "Gracias Victoria por todo" }, [], roster);
+    expect(r.match_state).toBe("counted");
+    expect(r.sales_id).toBe("ruano");
+  });
+
+  it("«Viktoria» (con k) cuenta para Viktoria Doycheva", () => {
+    const r = attributeReview({ ...base, text: "Gracias Viktoria por todo" }, [], roster);
+    expect(r.match_state).toBe("counted");
+    expect(r.sales_id).toBe("doycheva");
+  });
+
+  it("si el texto nombra a las dos, no adivina: unmatched", () => {
+    const r = attributeReview(
+      { ...base, text: "Victoria y Viktoria fueron geniales" },
+      [],
+      roster,
+    );
+    expect(r.match_state).toBe("unmatched");
+  });
+
+  it("si la grafía SÍ coincide con dos comerciales del roster, no cuenta (ambiguo)", () => {
+    const r = attributeReview(
+      { ...base, text: "Gracias Victoria por todo" },
+      [],
+      [
+        { sales_id: "ruano", full_name: "Victoria Ruano", role: "sales" },
+        { sales_id: "otra", full_name: "Victoria Milenova", role: "sales" },
+      ],
+    );
+    expect(r.match_state).toBe("unmatched");
+  });
+
+  it("sin la escrituradora en el roster de la ficha, «Victoria» no cuenta para nadie", () => {
+    const r = attributeReview({ ...base, text: "Gracias Victoria por todo" }, [], [roster[1]!]);
+    expect(r.match_state).toBe("unmatched");
+  });
+});
